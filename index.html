@@ -30,7 +30,7 @@
 const $=id=>document.getElementById(id),get=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},set=(k,v)=>localStorage.setItem(k,JSON.stringify(v));
 let foods=get('ct_foods',[]),mealChecks=get('ct_meal_checks',{}),selectedDay=0,calendarCursor=new Date(new Date().getFullYear(),new Date().getMonth(),1),calendarSelected=new Date(),weights=get('ct_weights',[{date:new Date().toLocaleDateString('ru-RU'),weight:90}]),workouts=get('ct_workouts',[]),checked=get('ct_checked',[]);
 const shopping=[
-{n:'Куриное филе',q:'1,06 кг',d:'6 порций: 180 + 180 + 170 + 180 + 180 + 180 г'},
+{n:'Куриное филе',q:'1,07 кг',d:'6 порций: 180 + 180 + 170 + 180 + 180 + 180 г'},
 {n:'Филе индейки',q:'180 г',d:'1 порция'},
 {n:'Постная говядина',q:'170 г',d:'Для гречки'},
 {n:'Филе белой рыбы',q:'400 г',d:'2 порции по 200 г: треска, хек или минтай'},
