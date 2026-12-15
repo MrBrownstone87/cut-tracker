@@ -1,71 +1,114 @@
 name: Sync Hevy workouts
+
 on:
   push:
     branches: [main]
     paths:
       - ".github/workflows/hevy-sync.yml"
   schedule:
-    - cron: "17 */6 * * *"
+    - cron: "17 * * * *"
   workflow_dispatch:
+
 permissions:
-  contents: write
+  contents: read
+
 concurrency:
   group: hevy-sync
   cancel-in-progress: false
+
 jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Fetch workouts from Hevy
+      - name: Fetch workouts from Hevy and send to private API
         env:
           HEVY_API_KEY: ${{ secrets.HEVY_API_KEY }}
+          HEVY_SYNC_SECRET: ${{ secrets.HEVY_SYNC_SECRET }}
+          CUT_TRACKER_API: https://vps-7bcce25c.vps.ovh.net/api/hevy-sync
         run: |
           python - <<'PY'
-          import json, os, urllib.request, datetime, time
+          import json, os, urllib.request, datetime
+
           key = os.environ.get("HEVY_API_KEY")
+          sync_secret = os.environ.get("HEVY_SYNC_SECRET")
+          endpoint = os.environ["CUT_TRACKER_API"]
           if not key:
               raise SystemExit("Missing HEVY_API_KEY repository secret")
+          if not sync_secret:
+              raise SystemExit("Missing HEVY_SYNC_SECRET repository secret")
+
           def get(url):
-              req=urllib.request.Request(url, headers={"api-key":key,"Accept":"application/json","User-Agent":"CutTracker-Hevy-Sync"})
+              req = urllib.request.Request(
+                  url,
+                  headers={
+                      "api-key": key,
+                      "Accept": "application/json",
+                      "User-Agent": "CutTracker-Hevy-Sync"
+                  }
+              )
               with urllib.request.urlopen(req, timeout=30) as resp:
                   return json.loads(resp.read().decode("utf-8"))
-          first=get("https://api.hevyapp.com/v1/workouts?page=1&pageSize=10")
-          workouts=list(first.get("workouts",[]))
-          pages=int(first.get("page_count",1))
-          for page in range(2,pages+1):
-              data=get(f"https://api.hevyapp.com/v1/workouts?page={page}&pageSize=10")
-              workouts.extend(data.get("workouts",[]))
-          result=[]
+
+          first = get("https://api.hevyapp.com/v1/workouts?page=1&pageSize=10")
+          workouts = list(first.get("workouts", []))
+          pages = int(first.get("page_count", 1))
+          for page in range(2, pages + 1):
+              data = get(f"https://api.hevyapp.com/v1/workouts?page={page}&pageSize=10")
+              workouts.extend(data.get("workouts", []))
+
+          result = []
           for w in workouts:
-              start=w.get("start_time")
-              end=w.get("end_time")
+              start = w.get("start_time")
+              end = w.get("end_time")
               try:
-                  duration=max(0,round((datetime.datetime.fromisoformat(end.replace("Z","+00:00"))-datetime.datetime.fromisoformat(start.replace("Z","+00:00"))).total_seconds()/60))
+                  duration = max(0, round((
+                      datetime.datetime.fromisoformat(end.replace("Z", "+00:00")) -
+                      datetime.datetime.fromisoformat(start.replace("Z", "+00:00"))
+                  ).total_seconds() / 60))
               except Exception:
-                  duration=0
-              exercises=[]
-              for ex in w.get("exercises",[]):
-                  sets=[]
-                  for s in ex.get("sets",[]):
-                      sets.append({k:s.get(k) for k in ("type","weight_kg","reps","duration_seconds","distance_meters") if s.get(k) is not None})
-                  exercises.append({"title":ex.get("title","Exercise"),"sets":sets})
-              result.append({"id":w.get("id"),"title":w.get("title") or "Workout","start_time":start,"duration_minutes":duration,"exercises":exercises})
-          result.sort(key=lambda x:x.get("start_time") or "",reverse=True)
-          out={"updated_at":datetime.datetime.now(datetime.timezone.utc).isoformat(),"source":"Hevy","workouts":result}
-          with open("hevy-workouts.json","w",encoding="utf-8") as f:
-              json.dump(out,f,ensure_ascii=False,separators=(",",":"))
-          print(f"Prepared {len(result)} workouts")
+                  duration = 0
+
+              exercises = []
+              for ex in w.get("exercises", []):
+                  sets = []
+                  for item in ex.get("sets", []):
+                      sets.append({
+                          k: item.get(k)
+                          for k in ("type", "weight_kg", "reps", "duration_seconds", "distance_meters")
+                          if item.get(k) is not None
+                      })
+                  exercises.append({
+                      "title": ex.get("title", "Exercise"),
+                      "sets": sets
+                  })
+
+              result.append({
+                  "id": w.get("id"),
+                  "title": w.get("title") or "Workout",
+                  "start_time": start,
+                  "duration_minutes": duration,
+                  "exercises": exercises
+              })
+
+          result.sort(key=lambda x: x.get("start_time") or "", reverse=True)
+
+          payload = json.dumps(
+              {"workouts": result},
+              ensure_ascii=False,
+              separators=(",", ":")
+          ).encode("utf-8")
+
+          req = urllib.request.Request(
+              endpoint,
+              data=payload,
+              method="POST",
+              headers={
+                  "Content-Type": "application/json",
+                  "X-Hevy-Sync-Secret": sync_secret,
+                  "User-Agent": "CutTracker-Hevy-Sync"
+              }
+          )
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              response = json.loads(resp.read().decode("utf-8"))
+              print(f"Private Hevy sync successful: {response.get('count', 0)} workouts")
           PY
-      - name: Publish workout data
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add hevy-workouts.json
-          if git diff --cached --quiet; then
-            echo "No workout data changes"
-          else
-            git commit -m "Sync Hevy workout data"
-            git push
-          fi
